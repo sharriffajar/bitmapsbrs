@@ -32,9 +32,10 @@ impl Default for PgsPalette {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 #[allow(dead_code)]
 struct PgsWindow {
+    id: u8,
     x: u16,
     y: u16,
     width: u16,
@@ -69,25 +70,13 @@ struct PgsObject {
 }
 
 /// Stateful Blu-ray PGS decoder handling multi-fragment ODS assembly.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PgsDecoder {
-    palettes: [Option<PgsPalette>; 256],
-    windows: [Option<PgsWindow>; 256],
+    palettes: Vec<(u8, PgsPalette)>,
+    windows: Vec<PgsWindow>,
     objects: Vec<(u16, PgsObject)>,
     presentation: PgsPresentation,
     last_pts_90khz: u64,
-}
-
-impl Default for PgsDecoder {
-    fn default() -> Self {
-        Self {
-            palettes: std::array::from_fn(|_| None),
-            windows: std::array::from_fn(|_| None),
-            objects: Vec::new(),
-            presentation: PgsPresentation::default(),
-            last_pts_90khz: 0,
-        }
-    }
 }
 
 impl PgsDecoder {
@@ -98,8 +87,8 @@ impl PgsDecoder {
 
     /// Resets all cached palettes, windows, objects, and composition state.
     pub fn reset(&mut self) {
-        self.palettes = std::array::from_fn(|_| None);
-        self.windows = std::array::from_fn(|_| None);
+        self.palettes.clear();
+        self.windows.clear();
         self.objects.clear();
         self.presentation = PgsPresentation::default();
         self.last_pts_90khz = 0;
@@ -177,7 +166,7 @@ impl PgsDecoder {
         if data.len() < 2 {
             return Err(BitmapError::UnexpectedEof);
         }
-        let palette_id = usize::from(data[0]);
+        let palette_id = data[0];
         let _version = data[1];
         let mut palette = PgsPalette::default();
         let entries = &data[2..];
@@ -191,7 +180,11 @@ impl PgsDecoder {
             palette.entries[idx] = ycbcr_to_rgba_bt709(y, cr, cb, alpha);
             i += 5;
         }
-        self.palettes[palette_id] = Some(palette);
+        if let Some((_, existing)) = self.palettes.iter_mut().find(|(id, _)| *id == palette_id) {
+            *existing = palette;
+        } else {
+            self.palettes.push((palette_id, palette));
+        }
         Ok(())
     }
 
@@ -205,12 +198,23 @@ impl PgsDecoder {
             if pos + 9 > data.len() {
                 return Err(BitmapError::UnexpectedEof);
             }
-            let window_id = usize::from(data[pos]);
+            let window_id = data[pos];
             let x = u16::from_be_bytes([data[pos + 1], data[pos + 2]]);
             let y = u16::from_be_bytes([data[pos + 3], data[pos + 4]]);
             let width = u16::from_be_bytes([data[pos + 5], data[pos + 6]]);
             let height = u16::from_be_bytes([data[pos + 7], data[pos + 8]]);
-            self.windows[window_id] = Some(PgsWindow { x, y, width, height });
+            let win = PgsWindow {
+                id: window_id,
+                x,
+                y,
+                width,
+                height,
+            };
+            if let Some(existing) = self.windows.iter_mut().find(|w| w.id == window_id) {
+                *existing = win;
+            } else {
+                self.windows.push(win);
+            }
             pos += 9;
         }
         Ok(())
@@ -232,7 +236,7 @@ impl PgsDecoder {
         // Epoch start clears prior objects/windows.
         if comp_state == 0x80 {
             self.objects.clear();
-            self.windows = std::array::from_fn(|_| None);
+            self.windows.clear();
         }
 
         let mut objects = Vec::with_capacity(num_objects);
@@ -343,9 +347,11 @@ impl PgsDecoder {
     }
 
     fn build_frame(&self) -> Result<SubtitleFrame, BitmapError> {
-        let palette = self.palettes[usize::from(self.presentation.palette_id)]
-            .as_ref()
-            .map(|p| &p.entries);
+        let palette = self
+            .palettes
+            .iter()
+            .find(|(id, _)| *id == self.presentation.palette_id)
+            .map(|(_, p)| &p.entries);
         let default_palette = [[0u8; 4]; 256];
         let pal = palette.unwrap_or(&default_palette);
 
@@ -363,7 +369,7 @@ impl PgsDecoder {
                 &obj.rle_data
             };
             let full_rgba = decode_pgs_rle(rle_slice, obj.width, obj.height, pal)?;
-            let _win = self.windows[usize::from(comp.window_id)].as_ref();
+            let _win = self.windows.iter().find(|w| w.id == comp.window_id);
             let _state = self.presentation.composition_state;
 
             if let Some((cx, cy, cw, ch)) = comp.crop {
@@ -487,10 +493,12 @@ pub fn decode_pgs_rle(
         let max_run = w.saturating_sub(x);
         let draw = run_len.min(max_run);
         if draw > 0 {
-            let row_base = (y * w + x) * 4;
-            for i in 0..draw {
-                let off = row_base + i * 4;
-                out[off..off + 4].copy_from_slice(&px);
+            if color_idx != 0 || px != [0, 0, 0, 0] {
+                let row_base = (y * w + x) * 4;
+                let row_end = row_base + draw * 4;
+                for dst_px in out[row_base..row_end].chunks_exact_mut(4) {
+                    dst_px.copy_from_slice(&px);
+                }
             }
             x += draw;
         }

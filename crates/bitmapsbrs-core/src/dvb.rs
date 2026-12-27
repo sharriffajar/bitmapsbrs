@@ -442,10 +442,9 @@ impl DvbSubDecoder {
                 .unwrap_or(&default_clut);
 
             let mut rgba = vec![0u8; pixels.checked_mul(4).ok_or(BitmapError::PixelOverflow)?];
-            for (i, &idx) in indices.iter().enumerate() {
+            for (dst_px, &idx) in rgba.chunks_exact_mut(4).zip(indices.iter()) {
                 let c = clut.rgba_for(region.depth, idx);
-                let off = i * 4;
-                rgba[off..off + 4].copy_from_slice(&c);
+                dst_px.copy_from_slice(&c);
             }
 
             rects.push(SubtitleRect {
@@ -493,6 +492,14 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_bits(&mut self, count: u8) -> Result<u32, BitmapError> {
+        if count == 8 && self.bit_pos == 0 {
+            if self.byte_pos >= self.data.len() {
+                return Err(BitmapError::UnexpectedEof);
+            }
+            let b = self.data[self.byte_pos];
+            self.byte_pos += 1;
+            return Ok(u32::from(b));
+        }
         let mut val = 0u32;
         for _ in 0..count {
             if self.byte_pos >= self.data.len() {
@@ -696,7 +703,7 @@ fn decode_dvb_pixel_block(
     Ok(())
 }
 
-#[inline]
+#[inline(always)]
 fn write_run(
     dst: &mut [u8],
     stride: usize,
@@ -711,9 +718,7 @@ fn write_run(
     }
     let count = run.min(stride - *x);
     let base = y * stride + *x;
-    for i in 0..count {
-        dst[base + i] = color;
-    }
+    dst[base..base + count].fill(color);
     *x += count;
 }
 

@@ -143,10 +143,9 @@ pub fn decode_vobsub_spu(
     }
 
     let mut rgba = vec![0u8; total_pixels.checked_mul(4).ok_or(BitmapError::PixelOverflow)?];
-    for (i, &px_idx) in indices.iter().enumerate() {
+    for (dst_px, &px_idx) in rgba.chunks_exact_mut(4).zip(indices.iter()) {
         let c = local_pal[usize::from(px_idx & 0x03)];
-        let off = i * 4;
-        rgba[off..off + 4].copy_from_slice(&c);
+        dst_px.copy_from_slice(&c);
     }
 
     Ok(SubtitleFrame {
@@ -342,9 +341,7 @@ pub fn decode_vobsub_rle_field(
             };
 
             let row_base = y * width + x;
-            for i in 0..run_len {
-                indices[row_base + i] = color;
-            }
+            indices[row_base..row_base + run_len].fill(color);
             x += run_len;
         }
         nr.align_byte();

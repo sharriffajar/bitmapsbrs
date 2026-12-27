@@ -3,6 +3,13 @@
 use crate::color::{rgba_to_ycbcr_bt709, SubtitleFrame, SubtitleRect};
 use crate::error::BitmapError;
 
+/// Exact fixed-point `(x + 127) / 255` for all `x` in `0..=65025`.
+#[inline(always)]
+fn div255(x: u32) -> u32 {
+    let t = x + 128;
+    (t + (t >> 8)) >> 8
+}
+
 /// Alpha representation of the subtitle rectangle pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlphaMode {
@@ -53,53 +60,56 @@ pub fn blend_rect_onto_rgba(
     }
     let copy_w = rw.min(fw - rx);
     let copy_h = rh.min(fh - ry);
+    let row_bytes = copy_w * 4;
+    let src_stride = rw * 4;
+    let dst_stride = fw * 4;
 
-    for row in 0..copy_h {
-        let dy = ry + row;
-        for col in 0..copy_w {
-            let s_off = (row * rw + col) * 4;
-            let d_off = (dy * fw + (rx + col)) * 4;
-
-            let sr = u32::from(rect.rgba[s_off]);
-            let sg = u32::from(rect.rgba[s_off + 1]);
-            let sb = u32::from(rect.rgba[s_off + 2]);
-            let sa = u32::from(rect.rgba[s_off + 3]);
-
-            if sa == 0 {
-                continue;
+    match mode {
+        AlphaMode::Straight => {
+            for row in 0..copy_h {
+                let s_start = row * src_stride;
+                let d_start = (ry + row) * dst_stride + rx * 4;
+                let src_row = &rect.rgba[s_start..s_start + row_bytes];
+                let dst_row = &mut dst[d_start..d_start + row_bytes];
+                for (spx, dpx) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+                    let sa = u32::from(spx[3]);
+                    if sa == 0 {
+                        continue;
+                    }
+                    if sa == 255 {
+                        dpx.copy_from_slice(spx);
+                        continue;
+                    }
+                    let inv_a = 255 - sa;
+                    dpx[0] = div255(u32::from(spx[0]) * sa + u32::from(dpx[0]) * inv_a) as u8;
+                    dpx[1] = div255(u32::from(spx[1]) * sa + u32::from(dpx[1]) * inv_a) as u8;
+                    dpx[2] = div255(u32::from(spx[2]) * sa + u32::from(dpx[2]) * inv_a) as u8;
+                    dpx[3] = (sa + div255(u32::from(dpx[3]) * inv_a)).min(255) as u8;
+                }
             }
-            if sa == 255 {
-                dst[d_off] = sr as u8;
-                dst[d_off + 1] = sg as u8;
-                dst[d_off + 2] = sb as u8;
-                dst[d_off + 3] = 255;
-                continue;
+        }
+        AlphaMode::Premultiplied => {
+            for row in 0..copy_h {
+                let s_start = row * src_stride;
+                let d_start = (ry + row) * dst_stride + rx * 4;
+                let src_row = &rect.rgba[s_start..s_start + row_bytes];
+                let dst_row = &mut dst[d_start..d_start + row_bytes];
+                for (spx, dpx) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+                    let sa = u32::from(spx[3]);
+                    if sa == 0 {
+                        continue;
+                    }
+                    if sa == 255 {
+                        dpx.copy_from_slice(spx);
+                        continue;
+                    }
+                    let inv_a = 255 - sa;
+                    dpx[0] = (u32::from(spx[0]) + div255(u32::from(dpx[0]) * inv_a)).min(255) as u8;
+                    dpx[1] = (u32::from(spx[1]) + div255(u32::from(dpx[1]) * inv_a)).min(255) as u8;
+                    dpx[2] = (u32::from(spx[2]) + div255(u32::from(dpx[2]) * inv_a)).min(255) as u8;
+                    dpx[3] = (sa + div255(u32::from(dpx[3]) * inv_a)).min(255) as u8;
+                }
             }
-
-            let inv_a = 255 - sa;
-            let dr = u32::from(dst[d_off]);
-            let dg = u32::from(dst[d_off + 1]);
-            let db = u32::from(dst[d_off + 2]);
-            let da = u32::from(dst[d_off + 3]);
-
-            let (or, og, ob) = match mode {
-                AlphaMode::Straight => (
-                    (sr * sa + dr * inv_a + 127) / 255,
-                    (sg * sa + dg * inv_a + 127) / 255,
-                    (sb * sa + db * inv_a + 127) / 255,
-                ),
-                AlphaMode::Premultiplied => (
-                    (sr + (dr * inv_a + 127) / 255).min(255),
-                    (sg + (dg * inv_a + 127) / 255).min(255),
-                    (sb + (db * inv_a + 127) / 255).min(255),
-                ),
-            };
-            let oa = (sa + (da * inv_a + 127) / 255).min(255);
-
-            dst[d_off] = or as u8;
-            dst[d_off + 1] = og as u8;
-            dst[d_off + 2] = ob as u8;
-            dst[d_off + 3] = oa as u8;
         }
     }
 
@@ -132,7 +142,8 @@ pub fn blend_rect_onto_nv12(
     let fw = frame_w as usize;
     let fh = frame_h as usize;
     let y_needed = fw.checked_mul(fh).ok_or(BitmapError::PixelOverflow)?;
-    let uv_needed = (fw / 2)
+    let uv_w = fw / 2;
+    let uv_needed = uv_w
         .checked_mul(fh / 2)
         .and_then(|v| v.checked_mul(2))
         .ok_or(BitmapError::PixelOverflow)?;
@@ -158,30 +169,32 @@ pub fn blend_rect_onto_nv12(
     }
     let copy_w = rw.min(fw - rx);
     let copy_h = rh.min(fh - ry);
+    let row_bytes = copy_w * 4;
+    let src_stride = rw * 4;
 
     for row in 0..copy_h {
         let dy = ry + row;
-        for col in 0..copy_w {
-            let s_off = (row * rw + col) * 4;
-            if s_off + 3 >= rect.rgba.len() {
-                break;
-            }
-            let sa = u32::from(rect.rgba[s_off + 3]);
+        let s_start = row * src_stride;
+        if s_start + row_bytes > rect.rgba.len() {
+            break;
+        }
+        let src_row = &rect.rgba[s_start..s_start + row_bytes];
+        let y_row = &mut y_plane[dy * fw + rx..dy * fw + rx + copy_w];
+        let even_row = (dy & 1) == 0;
+        let uv_row_base = (dy / 2) * uv_w * 2;
+
+        for (col, (spx, y_dst)) in src_row.chunks_exact(4).zip(y_row.iter_mut()).enumerate() {
+            let sa = u32::from(spx[3]);
             if sa == 0 {
                 continue;
             }
-            let (sy, su, sv) = rgba_to_ycbcr_bt709(
-                rect.rgba[s_off],
-                rect.rgba[s_off + 1],
-                rect.rgba[s_off + 2],
-            );
-            let dx = rx + col;
-            let yi = dy * fw + dx;
-            y_plane[yi] = blend_channel(y_plane[yi], sy, sa, mode);
+            let (sy, su, sv) = rgba_to_ycbcr_bt709(spx[0], spx[1], spx[2]);
+            *y_dst = blend_channel(*y_dst, sy, sa, mode);
 
-            if (dy & 1) == 0 && (dx & 1) == 0 {
-                let uvi = ((dy / 2) * (fw / 2) + (dx / 2)) * 2;
-                if uvi + 1 < uv_plane.len() {
+            let dx = rx + col;
+            if even_row && (dx & 1) == 0 {
+                let uvi = uv_row_base + (dx / 2) * 2;
+                if uvi + 1 < uv_needed {
                     uv_plane[uvi] = blend_channel(uv_plane[uvi], su, sa, mode);
                     uv_plane[uvi + 1] = blend_channel(uv_plane[uvi + 1], sv, sa, mode);
                 }
@@ -236,29 +249,31 @@ pub fn blend_rect_onto_yuv420p(
     }
     let copy_w = rw.min(fw - rx);
     let copy_h = rh.min(fh - ry);
+    let row_bytes = copy_w * 4;
+    let src_stride = rw * 4;
 
     for row in 0..copy_h {
         let dy = ry + row;
-        for col in 0..copy_w {
-            let s_off = (row * rw + col) * 4;
-            if s_off + 3 >= rect.rgba.len() {
-                break;
-            }
-            let sa = u32::from(rect.rgba[s_off + 3]);
+        let s_start = row * src_stride;
+        if s_start + row_bytes > rect.rgba.len() {
+            break;
+        }
+        let src_row = &rect.rgba[s_start..s_start + row_bytes];
+        let y_row = &mut y_plane[dy * fw + rx..dy * fw + rx + copy_w];
+        let even_row = (dy & 1) == 0;
+        let uv_row_base = (dy / 2) * uv_w;
+
+        for (col, (spx, y_dst)) in src_row.chunks_exact(4).zip(y_row.iter_mut()).enumerate() {
+            let sa = u32::from(spx[3]);
             if sa == 0 {
                 continue;
             }
-            let (sy, su, sv) = rgba_to_ycbcr_bt709(
-                rect.rgba[s_off],
-                rect.rgba[s_off + 1],
-                rect.rgba[s_off + 2],
-            );
-            let dx = rx + col;
-            let yi = dy * fw + dx;
-            y_plane[yi] = blend_channel(y_plane[yi], sy, sa, mode);
+            let (sy, su, sv) = rgba_to_ycbcr_bt709(spx[0], spx[1], spx[2]);
+            *y_dst = blend_channel(*y_dst, sy, sa, mode);
 
-            if (dy & 1) == 0 && (dx & 1) == 0 {
-                let uvi = (dy / 2) * uv_w + (dx / 2);
+            let dx = rx + col;
+            if even_row && (dx & 1) == 0 {
+                let uvi = uv_row_base + (dx / 2);
                 if uvi < uv_needed {
                     u_plane[uvi] = blend_channel(u_plane[uvi], su, sa, mode);
                     v_plane[uvi] = blend_channel(v_plane[uvi], sv, sa, mode);
@@ -270,7 +285,7 @@ pub fn blend_rect_onto_yuv420p(
     Ok(())
 }
 
-#[inline]
+#[inline(always)]
 fn blend_channel(dst: u8, src: u8, alpha: u32, mode: AlphaMode) -> u8 {
     if alpha >= 255 {
         return src;
@@ -279,8 +294,8 @@ fn blend_channel(dst: u8, src: u8, alpha: u32, mode: AlphaMode) -> u8 {
     let d = u32::from(dst);
     let s = u32::from(src);
     match mode {
-        AlphaMode::Straight => ((s * alpha + d * inv + 127) / 255) as u8,
-        AlphaMode::Premultiplied => (s + (d * inv + 127) / 255).min(255) as u8,
+        AlphaMode::Straight => div255(s * alpha + d * inv) as u8,
+        AlphaMode::Premultiplied => (s + div255(d * inv)).min(255) as u8,
     }
 }
 
@@ -289,9 +304,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn div255_is_bit_exact() {
+        for x in 0..=65025u32 {
+            assert_eq!(div255(x), (x + 127) / 255, "mismatch at x={x}");
+        }
+    }
+
+    #[test]
     fn blend_straight_alpha_rgba() {
         let mut frame = vec![0u8; 4 * 4 * 4];
-        // Fill frame with opaque blue.
         for px in frame.chunks_exact_mut(4) {
             px.copy_from_slice(&[0, 0, 255, 255]);
         }
@@ -308,7 +329,6 @@ mod tests {
         assert_eq!(px[1], 0);
         assert_eq!(px[2], 127);
         assert_eq!(px[3], 255);
-        // Outside rect stays blue.
         assert_eq!(&frame[0..4], &[0, 0, 255, 255]);
     }
 

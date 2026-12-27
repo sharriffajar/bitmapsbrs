@@ -44,15 +44,9 @@ pub struct SubtitleFrame {
     pub format: SubtitleFormat,
 }
 
-#[inline]
+#[inline(always)]
 fn clamp_u8(v: i32) -> u8 {
-    if v < 0 {
-        0
-    } else if v > 255 {
-        255
-    } else {
-        v as u8
-    }
+    v.clamp(0, 255) as u8
 }
 
 /// Converts limited-range BT.709 YCrCb + alpha to straight-alpha RGBA8.
