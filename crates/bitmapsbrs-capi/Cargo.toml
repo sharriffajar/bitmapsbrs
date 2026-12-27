@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "C ABI layer (libbitmapsub.so.0) for bitmapsbrs"
 
 [lib]
+name = "bitmapsub"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

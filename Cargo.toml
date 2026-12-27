@@ -5,6 +5,7 @@ members = [
     "crates/bitmapsbrs-core",
     "crates/bitmapsbrs-capi",
     "crates/bitmapsbrs-diff-test",
+    "crates/bitmapsbrs-web",
 ]
 
 [workspace.package]

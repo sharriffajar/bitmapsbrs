@@ -2,4 +2,4 @@
 
 #![forbid(unsafe_code)]
 
-pub use bitmapsbrs_core::{MAP_ID, VERSION};
+pub use bitmapsbrs_core::*;

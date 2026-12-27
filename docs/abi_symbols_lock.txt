@@ -1,2 +1,13 @@
-# No local system library installed for prefix internal.
-# Add locked ABI symbols here once upstream reference is audited.
+# Locked C ABI symbols for libbitmapsub.so.0
+bitmapsbrs_version
+bitmapsub_decode_pgs
+bitmapsub_decode_dvbsub
+bitmapsub_decode_vobsub
+bitmapsub_result_rect_count
+bitmapsub_result_canvas_width
+bitmapsub_result_canvas_height
+bitmapsub_result_rect_geom
+bitmapsub_result_rect_rgba
+bitmapsub_blend_rgba
+bitmapsub_blend_nv12
+bitmapsub_result_free

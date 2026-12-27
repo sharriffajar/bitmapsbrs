@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - name: Clippy workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --workspace --release
+      - name: Verify SONAME and DT_NEEDED
+        run: |
+          readelf -d target/release/libbitmapsub.so | grep -q 'SONAME.*libbitmapsub\.so\.0'
+          ! readelf -d target/release/libbitmapsub.so | grep -qiE 'stdc\+\+|gomp|ffmpeg|avcodec'
+      - name: Run synthetic round-trip and benchmark suite
+        run: ./target/release/bitmapsbrs-diff-test
+      - name: Build WASM inspector
+        run: cargo build -p bitmapsbrs-web --target wasm32-unknown-unknown --release

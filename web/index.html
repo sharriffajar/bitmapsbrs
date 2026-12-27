@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>bitmapsbrs | Pure-Rust Bitmap Subtitle Inspector</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070709;
+      --surface: #0f1014;
+      --border: #22252e;
+      --text: #e6e8ef;
+      --muted: #8b92a5;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1.25rem;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      line-height: 1.5;
+    }
+    main { max-width: 920px; margin: 0 auto; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.4rem; letter-spacing: 0.02em; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 1.5rem; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .controls { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    button {
+      background: #171922;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.85rem;
+      font: inherit;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0a0b0e;
+      image-rendering: pixelated;
+    }
+    .meta {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.75rem;
+    }
+    .meta strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>bitmapsbrs</h1>
+    <div class="sub">Pure-Rust PGS / DVB-SUB / VobSub RLE subtitle decoder &amp; alpha compositor (zero-dependency WASM)</div>
+
+    <div class="panel">
+      <div class="controls">
+        <button data-fmt="pgs" class="active">PGS (Blu-ray)</button>
+        <button data-fmt="dvb">DVB-SUB (4-bit)</button>
+        <button data-fmt="vob">VobSub (DVD 2-bit)</button>
+        <span id="status" style="margin-left:auto;font-size:0.8rem;color:var(--muted);">Loading WASM...</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <canvas id="stage" width="640" height="240"></canvas>
+      <div class="meta">
+        <span>Format: <strong id="m-fmt">PGS</strong></span>
+        <span>Rect: <strong id="m-rect">0x0</strong></span>
+        <span>Offset: <strong id="m-pos">(0, 0)</strong></span>
+        <span>RGBA Bytes: <strong id="m-bytes">0</strong></span>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const SAMPLES = {
+      pgs: new Uint8Array([
+        0x16,0x00,0x13, 0x00,0x80, 0x00,0x40, 0x10, 0x00,0x00, 0x80, 0x00, 0x00, 0x01, 0x00,0x00, 0x00, 0x00, 0x00,0x14, 0x00,0x14,
+        0x14,0x00,0x0C, 0x00,0x00, 0x01,235,128,128,255, 0x02,160,210,70,220,
+        0x15,0x00,0x1B, 0x00,0x00, 0x00, 0xC0, 0x00,0x00,0x14, 0x00,0x04, 0x00,0x04,
+          0x01,0x01,0x01,0x01,0x00,0x00,
+          0x01,0x02,0x02,0x01,0x00,0x00,
+          0x01,0x02,0x02,0x01,0x00,0x00,
+          0x01,0x01,0x01,0x01,0x00,0x00,
+        0x80,0x00,0x00
+      ]),
+      dvb: new Uint8Array([
+        0x0F,0x10,0x00,0x01,0x00,0x08, 0x0A,0x08, 0x00,0x00,0x00,0x18,0x00,0x14,
+        0x0F,0x11,0x00,0x01,0x00,0x10, 0x00,0x00,0x00,0x04,0x00,0x04,0x48,0x00,0x00,0x00, 0x00,0x01,0x00,0x00,0x00,0x00,
+        0x0F,0x12,0x00,0x01,0x00,0x14, 0x00,0x00, 0x00,0xE1,16,128,128,255, 0x01,0xE1,235,128,128,0, 0x02,0xE1,170,110,220,32,
+        0x0F,0x13,0x00,0x01,0x00,0x13, 0x00,0x01,0x00, 0x00,0x06,0x00,0x06,
+          0x11,0x11,0x11,0x00,0x00,0xF0, 0x11,0x12,0x21,0x00,0x00,0xF0,
+        0x0F,0x80,0x00,0x01,0x00,0x00
+      ]),
+      vob: new Uint8Array([
+        0x00,0x23, 0x00,0x0C,
+        0x11,0x11,0x11,0x11,
+        0x12,0x21,0x12,0x21,
+        0x00,0x00,0x00,0x0C,
+        0x01,
+        0x03,0x43,0x10,
+        0x04,0xAF,0xF0,
+        0x05,0x00,0xA0,0x0D,0x01,0x40,0x17,
+        0x06,0x00,0x04,0x00,0x08,
+        0xFF
+      ])
+    };
+
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+    let wasm = null;
+
+    function drawBackground() {
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, '#0c1220');
+      grad.addColorStop(1, '#181326');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      for (let x = 0; x < canvas.width; x += 32) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 32) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+      }
+    }
+
+    function renderFormat(fmt) {
+      if (!wasm) return;
+      drawBackground();
+      const sample = SAMPLES[fmt];
+      const ptr = wasm.alloc_bytes(sample.length);
+      new Uint8Array(wasm.memory.buffer, ptr, sample.length).set(sample);
+
+      let byteLen = 0;
+      if (fmt === 'pgs') byteLen = wasm.decode_pgs(ptr, sample.length);
+      if (fmt === 'dvb') byteLen = wasm.decode_dvbsub(ptr, sample.length);
+      if (fmt === 'vob') byteLen = wasm.decode_vobsub(ptr, sample.length);
+      wasm.free_bytes(ptr, sample.length);
+
+      const geom = new Uint32Array(wasm.memory.buffer, wasm.last_geom_ptr(), 4);
+      const [rx, ry, rw, rh] = geom;
+      document.getElementById('m-fmt').textContent = fmt.toUpperCase();
+      document.getElementById('m-rect').textContent = rw + 'x' + rh;
+      document.getElementById('m-pos').textContent = '(' + rx + ', ' + ry + ')';
+      document.getElementById('m-bytes').textContent = String(byteLen);
+
+      if (byteLen > 0 && rw > 0 && rh > 0) {
+        const rgba = new Uint8ClampedArray(wasm.memory.buffer, wasm.last_rgba_ptr(), byteLen);
+        const off = document.createElement('canvas');
+        off.width = rw;
+        off.height = rh;
+        off.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), rw, rh), 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(off, 220, 40, 200, 160);
+        statusEl.textContent = 'Decoded OK (WASM v' + wasm.version_code() + ')';
+      } else {
+        statusEl.textContent = 'Decode returned empty frame';
+      }
+    }
+
+    document.querySelectorAll('button[data-fmt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('button[data-fmt]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderFormat(btn.dataset.fmt);
+      });
+    });
+
+    WebAssembly.instantiateStreaming(fetch('bitmapsbrs_web.wasm'), {})
+      .then((res) => {
+        wasm = res.instance.exports;
+        renderFormat('pgs');
+      })
+      .catch((err) => {
+        statusEl.textContent = 'WASM load error: ' + err.message;
+      });
+  </script>
+</body>
+</html>
