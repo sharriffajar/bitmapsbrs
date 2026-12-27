@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bitmapsbrs",
+    "crates/bitmapsbrs-core",
+    "crates/bitmapsbrs-capi",
+    "crates/bitmapsbrs-diff-test",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.78"
+repository = "https://github.com/sharriffajar/bitmapsbrs"
+homepage = "https://nvm.web.id/bitmapsbrs/"
+keywords = ["pgs", "dvbsub", "vobsub", "subtitles", "ffmpeg"]
+categories = ["multimedia::video"]
+
+[workspace.dependencies]
+bitmapsbrs-core = { path = "crates/bitmapsbrs-core", version = "0.1.0" }

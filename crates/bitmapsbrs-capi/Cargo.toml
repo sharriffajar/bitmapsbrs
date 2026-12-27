@@ -1,0 +1,13 @@
+[package]
+name = "bitmapsbrs-capi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "C ABI layer (libbitmapsub.so.0) for bitmapsbrs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bitmapsbrs-core.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "bitmapsbrs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust Bitmap Subtitle Decoder & Compositor (PGS / DVB-SUB / VobSub)"
+
+[dependencies]
+bitmapsbrs-core.workspace = true
